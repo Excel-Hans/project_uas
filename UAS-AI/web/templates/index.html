@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rekomendasi Musik - UAS TIF16</title>
+  <style>
+    :root{--bg:#121212;--card:#1e1e1e;--fg:#eee;--muted:#a0a0a0;--green:#1db954}
+    *{box-sizing:border-box}
+    body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:880px;
+         margin:2rem auto;padding:0 1rem;background:var(--bg);color:var(--fg)}
+    h1{color:var(--green);margin-bottom:.2rem}
+    h3{margin-top:0}
+    .sub,.meta{color:var(--muted)}
+    .meta{font-size:.9rem}
+    .card{background:var(--card);padding:1rem 1.2rem;border-radius:.8rem;margin:.8rem 0}
+    .btn{background:var(--green);color:#000;padding:.65rem 1.3rem;border:0;
+         border-radius:2rem;font-weight:700;text-decoration:none;cursor:pointer;
+         display:inline-block;font-size:1rem}
+    .btn.ghost{background:transparent;color:var(--fg);border:1px solid #555}
+    .btn.small{padding:.25rem .8rem;font-size:.85rem}
+    .btn:disabled{opacity:.4;cursor:not-allowed}
+    .err{background:#4a1c1c;padding:1rem;border-radius:.6rem;margin:1rem 0}
+    .warn{background:#4a3b12;padding:.8rem 1rem;border-radius:.6rem;margin:1rem 0}
+    .row{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+    .song{display:flex;gap:.6rem;align-items:center;justify-content:space-between;
+          padding:.4rem 0;border-bottom:1px solid #2c2c2c}
+    .pill{background:#2a2a2a;border-radius:1rem;padding:.1rem .6rem;font-size:.8rem;color:var(--muted)}
+    .chip{cursor:pointer}
+    input[type=search]{width:100%;padding:.6rem;border-radius:.5rem;border:1px solid #444;
+                       background:#262626;color:var(--fg);font:inherit}
+    .tab.active{border-color:var(--green);color:var(--green)}
+    select{padding:.5rem;border-radius:.5rem;border:1px solid #444;background:#262626;color:var(--fg);font:inherit;max-width:100%}
+    iframe{border-radius:12px;margin-top:.6rem;width:100%;height:80px;border:0}
+  </style>
+</head>
+<body>
+  <h1>Rekomendasi Musik Personal</h1>
+  <p class="sub">Pilih lagu favoritmu, lalu sistem merekomendasikan lagu lain yang
+     mirip seleramu dari katalog Spotify Tracks Dataset.</p>
+
+  {% if error %}<div class="err">{{ error }}</div>{% endif %}
+
+  {% if recs %}
+    {% if note %}<div class="warn">{{ note }}</div>{% endif %}
+    <p class="meta">Berdasarkan {{ n_pos }} lagu dari {{ source or 'favoritmu' }}</p>
+    {% if picked_names %}<p class="meta">Favorit: {{ picked_names[:8]|join(' · ') }}{% if picked_names|length > 8 %} · ...{% endif %}</p>{% endif %}
+    {% for r in recs %}
+    <div class="card">
+      <strong>{{ loop.index }}. {{ r.track_name }}</strong>
+      <span class="meta"> &mdash; {{ r.artists.replace(';', ', ') }}</span>
+      <div class="row" style="margin-top:.3rem">
+        <span class="pill">{{ r.track_genre }}</span>
+        <span class="pill">peluang disukai {{ '%.0f'|format(r.p_liked * 100) }}%</span>
+        <span class="pill">kemiripan selera {{ '%.0f'|format(r.cosine * 100) }}%</span>
+      </div>
+      <iframe loading="lazy" allow="encrypted-media"
+        src="https://open.spotify.com/embed/track/{{ r.track_id }}"></iframe>
+    </div>
+    {% endfor %}
+    <p class="row">{% if shuffle_url %}<a class="btn" href="{{ shuffle_url }}">Acak ulang rekomendasi</a>{% endif %}
+       <a class="btn ghost" href="/">Pilih ulang lagu favorit</a></p>
+  {% else %}
+    {% if owner_ok %}
+    <div class="card">
+      <h3>Langsung dapat rekomendasi</h3>
+      <p class="meta">Model dilatih dari histori pemilik aplikasi (<code>my_liked_ids.csv</code>),
+         tanpa perlu memilih lagu.</p>
+      <a class="btn" href="/owner">Lihat rekomendasi dari histori pemilik</a>
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <h3>1. Cari pilihan lagu favorit</h3>
+      <div class="row">
+        <button type="button" class="btn ghost small tab" data-mode="top">Lagu teratas</button>
+        <button type="button" class="btn ghost small tab" data-mode="genre">Jelajah genre</button>
+        {% if owner_ok %}<button type="button" class="btn ghost small tab" data-mode="owner">Dari profil pemilik</button>{% endif %}
+      </div>
+      <div id="genrebar" style="display:none;margin-top:.6rem">
+        <select id="genre">
+          <option value="">-- pilih genre --</option>
+          {% for g in genres %}<option value="{{ g }}">{{ g }}</option>{% endfor %}
+        </select>
+      </div>
+      <div id="choices" style="margin-top:.6rem"></div>
+      <div class="row" style="margin-top:.6rem">
+        <button type="button" id="more" class="btn ghost small" style="display:none">Muat lebih banyak</button>
+        <button type="button" id="shuffle" class="btn ghost small" style="display:none">Acak ulang</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>2. Atau cari lagu tertentu</h3>
+      <input id="q" type="search" placeholder="Ketik judul atau artis..." autocomplete="off">
+      <div id="results"></div>
+    </div>
+
+    <div class="card">
+      <h3>3. Lagu favoritmu</h3>
+      <form method="post" action="/pick" id="pickform">
+        <p id="chips" class="row"></p>
+        <p class="meta" id="hint">Pilih minimal {{ min_pick }} lagu.</p>
+        <button class="btn" id="pickbtn" type="submit" disabled>
+          Rekomendasikan (<span id="cnt">0</span> lagu)</button>
+      </form>
+    </div>
+
+    <script>
+    (function(){
+      const TOP = {{ top_songs|tojson }}, MIN = {{ min_pick }};
+      const picked = new Map(), q = document.getElementById('q'),
+            res = document.getElementById('results'), chips = document.getElementById('chips'),
+            form = document.getElementById('pickform'), btn = document.getElementById('pickbtn'),
+            cnt = document.getElementById('cnt'), hint = document.getElementById('hint');
+      let timer;
+
+      function row(s){
+        const d = document.createElement('div'); d.className = 'song';
+        const t = document.createElement('span');
+        t.textContent = s.name + ' - ' + s.artists + ' (' + s.genre + ')';
+        const b = document.createElement('button'); b.type = 'button';
+        b.className = 'btn ghost small'; b.textContent = '+ tambah';
+        b.onclick = () => { picked.set(s.id, s); render(); };
+        d.append(t, b); return d;
+      }
+      function render(){
+        chips.innerHTML = '';
+        form.querySelectorAll('input[name=picked]').forEach(e => e.remove());
+        picked.forEach((s, id) => {
+          const c = document.createElement('span'); c.className = 'pill chip';
+          c.title = 'klik untuk hapus'; c.textContent = s.name + ' - ' + s.artists + '  \u2715';
+          c.onclick = () => { picked.delete(id); render(); };
+          chips.appendChild(c);
+          const h = document.createElement('input'); h.type = 'hidden';
+          h.name = 'picked'; h.value = id; form.appendChild(h);
+        });
+        cnt.textContent = picked.size;
+        btn.disabled = picked.size < MIN;
+        hint.textContent = picked.size < MIN
+          ? 'Pilih minimal ' + MIN + ' lagu (kurang ' + (MIN - picked.size) + ' lagi).'
+          : 'Siap! Makin banyak lagu dipilih, makin personal hasilnya.';
+      }
+      // ---- pilihan lagu bertab: teratas / genre / profil pemilik
+      const choices = document.getElementById('choices'), more = document.getElementById('more'),
+            shuf = document.getElementById('shuffle'), genreSel = document.getElementById('genre'),
+            genrebar = document.getElementById('genrebar'), tabs = document.querySelectorAll('.tab');
+      let mode = 'top', page = 0;
+      function show(list, append){
+        if (!append) choices.innerHTML = '';
+        list.forEach(s => choices.appendChild(row(s)));
+      }
+      async function load(reset){
+        if (reset){ page = 0; choices.innerHTML = ''; }
+        more.style.display = 'none'; shuf.style.display = 'none';
+        genrebar.style.display = mode === 'genre' ? '' : 'none';
+        tabs.forEach(t => t.classList.toggle('active', t.dataset.mode === mode));
+        if (mode === 'top'){ show(TOP, false); return; }
+        if (mode === 'genre'){
+          if (!genreSel.value){ choices.textContent = 'Pilih genre dulu.'; return; }
+          const d = await (await fetch('/browse?genre=' + encodeURIComponent(genreSel.value) + '&page=' + page)).json();
+          show(d, page > 0); page++;
+          more.style.display = d.length >= 12 ? '' : 'none'; return;
+        }
+        const d = await (await fetch('/suggest?t=' + Date.now(), {cache: 'no-store'})).json();
+        show(d, false); shuf.style.display = '';
+      }
+      tabs.forEach(t => t.onclick = () => { mode = t.dataset.mode; load(true); });
+      genreSel.onchange = () => load(true);
+      more.onclick = () => load(false);
+      shuf.onclick = () => load(true);
+      load(true);
+
+      q.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          if (q.value.trim().length < 2) { res.innerHTML = ''; return; }
+          const data = await (await fetch('/search?q=' + encodeURIComponent(q.value))).json();
+          res.innerHTML = '';
+          data.forEach(s => res.appendChild(row(s)));
+          if (!data.length) res.textContent = 'Tidak ditemukan di katalog.';
+        }, 250);
+      });
+      render();
+    })();
+    </script>
+  {% endif %}
+</body>
+</html>

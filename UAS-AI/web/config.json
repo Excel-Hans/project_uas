@@ -1,0 +1,9 @@
+{
+ "model": "logreg",
+ "params": {
+  "clf__C": 0.3
+ },
+ "alpha": 1.0,
+ "neg_ratio": 10,
+ "data_source": "DEMO"
+}
